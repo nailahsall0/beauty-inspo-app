@@ -2,8 +2,9 @@ import React from "react";
 import { View, Text, Pressable, StyleSheet } from "react-native";
 import { useRouter } from "expo-router";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
-import { colors, spacing, radius, font } from "@/src/theme/tokens";
+import { spacing, radius, font } from "@/src/theme/tokens";
 import { Avatar, VerifiedBadge } from "@/src/components/ui";
+import { useTheme } from "@/src/hooks/useTheme";
 
 export type Pro = {
   id: string;
@@ -16,42 +17,58 @@ export type Pro = {
   verification_status?: string;
   starting_price?: number | null;
   distance?: number | null;
+  distance_mi?: number | string | null;  // Can be number, "< 5" (approximate), or null (city_only)
+  services_preview?: string[];
+  location_type?: string;
+  category_ids?: string[];
 };
 
 export function ProRow({ pro, reasons }: { pro: Pro; reasons?: Record<string, any> }) {
   const router = useRouter();
+  const { colors } = useTheme();
   const specialty =
     reasons?.service_match === true
       ? "Exact match"
       : reasons?.style_match
       ? "Style match"
+      : pro.services_preview?.length
+      ? pro.services_preview.slice(0, 2).join(", ")
       : (pro.bio || "").split(".")[0];
+
+  // Handle distance display - can be number, "< 5" string, or null
+  const displayDistance = pro.distance_mi ?? pro.distance;
+  const hasDistance = displayDistance != null;
+  const distanceText = typeof displayDistance === "string" ? displayDistance : `${displayDistance}`;
+
+  // Location display: show city if no distance (city_only privacy)
+  const locationDisplay = hasDistance ? `${distanceText} mi` : (pro.city || null);
+
   return (
     <Pressable
       testID={`pro-row-${pro.id}`}
       onPress={() => router.push(`/professional/${pro.id}`)}
-      style={styles.row}
+      style={[styles.row, { backgroundColor: colors.surfaceSecondary, borderColor: colors.border }]}
     >
       <Avatar uri={pro.avatar_url} name={pro.business_name} size={54} />
       <View style={{ flex: 1, marginLeft: spacing.md }}>
         <View style={styles.nameRow}>
-          <Text style={styles.name} numberOfLines={1}>
+          <Text style={[styles.name, { color: colors.onSurface }]} numberOfLines={1}>
             {pro.business_name}
           </Text>
           <VerifiedBadge status={pro.verification_status} />
         </View>
-        <Text style={styles.specialty} numberOfLines={1}>
+        <Text style={[styles.specialty, { color: colors.muted }]} numberOfLines={1}>
           {specialty || `@${pro.username}`}
         </Text>
         <View style={styles.metaRow}>
-          {pro.distance != null && (
+          {locationDisplay && (
             <View style={styles.metaItem}>
               <MaterialCommunityIcons name="map-marker-outline" size={13} color={colors.muted} />
-              <Text style={styles.metaText}>{pro.distance} mi</Text>
+              <Text style={[styles.metaText, { color: colors.muted }]}>{locationDisplay}</Text>
             </View>
           )}
           {pro.starting_price != null && (
-            <Text style={styles.price}>From ${pro.starting_price}</Text>
+            <Text style={[styles.price, { color: colors.brandDeep }]}>From ${pro.starting_price}</Text>
           )}
         </View>
       </View>
@@ -62,23 +79,24 @@ export function ProRow({ pro, reasons }: { pro: Pro; reasons?: Record<string, an
 
 export function ProCardCompact({ pro }: { pro: Pro }) {
   const router = useRouter();
+  const { colors } = useTheme();
   return (
     <Pressable
       testID={`pro-card-${pro.id}`}
       onPress={() => router.push(`/professional/${pro.id}`)}
-      style={styles.card}
+      style={[styles.card, { backgroundColor: colors.surfaceSecondary, borderColor: colors.border }]}
     >
       <Avatar uri={pro.avatar_url} name={pro.business_name} size={64} ring />
       <View style={styles.cardNameRow}>
-        <Text style={styles.cardName} numberOfLines={1}>
+        <Text style={[styles.cardName, { color: colors.onSurface }]} numberOfLines={1}>
           {pro.business_name}
         </Text>
         <VerifiedBadge status={pro.verification_status} size={13} />
       </View>
-      <Text style={styles.cardCity} numberOfLines={1}>
+      <Text style={[styles.cardCity, { color: colors.muted }]} numberOfLines={1}>
         {pro.city || `@${pro.username}`}
       </Text>
-      {pro.starting_price != null && <Text style={styles.cardPrice}>From ${pro.starting_price}</Text>}
+      {pro.starting_price != null && <Text style={[styles.cardPrice, { color: colors.brandDeep }]}>From ${pro.starting_price}</Text>}
     </Pressable>
   );
 }
@@ -87,30 +105,26 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: colors.white,
     borderRadius: radius.lg,
     padding: spacing.md,
     borderWidth: 1,
-    borderColor: colors.border,
   },
   nameRow: { flexDirection: "row", alignItems: "center" },
-  name: { fontFamily: font.bold, fontSize: 15, color: colors.onSurface, flexShrink: 1 },
-  specialty: { fontFamily: font.regular, fontSize: 12.5, color: colors.muted, marginTop: 1 },
+  name: { fontFamily: font.bold, fontSize: 15, flexShrink: 1 },
+  specialty: { fontFamily: font.regular, fontSize: 12.5, marginTop: 1 },
   metaRow: { flexDirection: "row", alignItems: "center", gap: spacing.md, marginTop: 5 },
   metaItem: { flexDirection: "row", alignItems: "center", gap: 3 },
-  metaText: { fontFamily: font.medium, fontSize: 12, color: colors.muted },
-  price: { fontFamily: font.bold, fontSize: 12.5, color: colors.brandDeep },
+  metaText: { fontFamily: font.medium, fontSize: 12 },
+  price: { fontFamily: font.bold, fontSize: 12.5 },
   card: {
     width: 128,
-    backgroundColor: colors.white,
     borderRadius: radius.lg,
     padding: spacing.md,
     alignItems: "center",
     borderWidth: 1,
-    borderColor: colors.border,
   },
   cardNameRow: { flexDirection: "row", alignItems: "center", marginTop: spacing.sm },
-  cardName: { fontFamily: font.semibold, fontSize: 13, color: colors.onSurface, textAlign: "center" },
-  cardCity: { fontFamily: font.regular, fontSize: 11, color: colors.muted, marginTop: 1 },
-  cardPrice: { fontFamily: font.bold, fontSize: 12, color: colors.brandDeep, marginTop: 4 },
+  cardName: { fontFamily: font.semibold, fontSize: 13, textAlign: "center" },
+  cardCity: { fontFamily: font.regular, fontSize: 11, marginTop: 1 },
+  cardPrice: { fontFamily: font.bold, fontSize: 12, marginTop: 4 },
 });

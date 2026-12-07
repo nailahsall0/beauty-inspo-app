@@ -10,8 +10,9 @@ import { useFonts } from "expo-font";
 
 import { useIconFonts } from "@/src/hooks/use-icon-fonts";
 import { AuthProvider } from "@/src/context/AuthContext";
+import { ThemeProvider, useTheme } from "@/src/context/ThemeContext";
+import { LocationProvider } from "@/src/context/LocationContext";
 import { ToastProvider } from "@/src/components/Toast";
-import { colors } from "@/src/theme/tokens";
 import { usePushNotifications } from "@/src/hooks/usePushNotifications";
 
 LogBox.ignoreAllLogs(true);
@@ -20,6 +21,28 @@ SplashScreen.preventAutoHideAsync();
 function PushNotificationHandler() {
   usePushNotifications();
   return null;
+}
+
+function ThemedApp() {
+  const { colors, isDark } = useTheme();
+
+  return (
+    <>
+      <StatusBar style={isDark ? "light" : "dark"} />
+      <PushNotificationHandler />
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.surface } }}>
+        <Stack.Screen name="index" />
+        <Stack.Screen name="(auth)" />
+        <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="create" options={{ presentation: "modal" }} />
+        <Stack.Screen name="post/[id]" />
+        <Stack.Screen name="find-pro/[postId]" options={{ presentation: "modal" }} />
+        <Stack.Screen name="messages/index" />
+        <Stack.Screen name="messages/[id]" />
+        <Stack.Screen name="settings/index" />
+      </Stack>
+    </>
+  );
 }
 
 export default function RootLayout() {
@@ -42,25 +65,18 @@ export default function RootLayout() {
   if (!ready) return null;
 
   return (
-    <GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.surface }}>
+    <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
         <KeyboardProvider>
-          <AuthProvider>
-            <ToastProvider>
-              <StatusBar style="dark" />
-              <PushNotificationHandler />
-              <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.surface } }}>
-                <Stack.Screen name="index" />
-                <Stack.Screen name="(auth)" />
-                <Stack.Screen name="(tabs)" />
-                <Stack.Screen name="create" options={{ presentation: "modal" }} />
-                <Stack.Screen name="post/[id]" />
-                <Stack.Screen name="find-pro/[postId]" options={{ presentation: "modal" }} />
-                <Stack.Screen name="messages/index" />
-                <Stack.Screen name="messages/[id]" />
-              </Stack>
-            </ToastProvider>
-          </AuthProvider>
+          <ThemeProvider>
+            <AuthProvider>
+              <LocationProvider>
+                <ToastProvider>
+                  <ThemedApp />
+                </ToastProvider>
+              </LocationProvider>
+            </AuthProvider>
+          </ThemeProvider>
         </KeyboardProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>

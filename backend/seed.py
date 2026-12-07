@@ -36,6 +36,13 @@ def iso(days_ago=0, hours=0):
     return (datetime.now(timezone.utc) - timedelta(days=days_ago, hours=hours)).isoformat()
 
 
+def to_geojson_point(lat, lng):
+    """Convert lat/lng to GeoJSON Point format for MongoDB 2dsphere index."""
+    if lat is None or lng is None:
+        return None
+    return {"type": "Point", "coordinates": [lng, lat]}  # GeoJSON is [lng, lat]
+
+
 CATEGORIES = [
     ("Hair", "hair", "content-cut"),
     ("Nails", "nails", "hand-back-left"),
@@ -109,18 +116,23 @@ async def run():
     await db.users.insert_one({"id": nid(), "email": os.environ["ADMIN_EMAIL"], "password_hash": h(os.environ["ADMIN_PASSWORD"]),
                                "role": "admin", "username": "admin", "display_name": "brook.ie Admin",
                                "bio": "", "city": "Dublin", "state": "IE", "avatar_url": None, "interests": [],
-                               "lat": None, "lng": None, "is_professional": False, "professional_id": None,
+                               "lat": None, "lng": None, "location": None, "location_preference": None,
+                               "is_professional": False, "professional_id": None,
                                "disabled": False, "created_at": iso(30)})
 
     # demo customer (only created if SEED_TEST_PASSWORD is set)
     cust_id = None
     if SEED_TEST_PASSWORD:
         cust_id = nid()
+        cust_lat, cust_lng = 39.1031, -84.5120
         await db.users.insert_one({"id": cust_id, "email": "maya@brook.ie", "password_hash": h(SEED_TEST_PASSWORD),
                                    "role": "customer", "username": "maya", "display_name": "Maya Rivera",
-                                   "bio": "Beauty lover exploring new looks ✨", "city": "Cincinnati", "state": "OH",
+                                   "bio": "Beauty lover exploring new looks", "city": "Cincinnati", "state": "OH",
                                    "avatar_url": IMG["avatar4"], "interests": ["Hair", "Nails", "Lashes"],
-                                   "lat": 39.1031, "lng": -84.5120, "is_professional": False, "professional_id": None,
+                                   "lat": cust_lat, "lng": cust_lng,
+                                   "location": to_geojson_point(cust_lat, cust_lng),
+                                   "location_preference": "manual",
+                                   "is_professional": False, "professional_id": None,
                                    "disabled": False, "created_at": iso(10)})
     else:
         logger.info("Skipping demo customer account (SEED_TEST_PASSWORD not set)")
@@ -184,11 +196,15 @@ async def run():
     for pd in pros_data:
         uid = nid()
         pid = nid()
+        pro_lat, pro_lng = pd["lat"], pd["lng"]
         await db.users.insert_one({"id": uid, "email": pd["email"], "password_hash": h(SEED_TEST_PASSWORD),
                                    "role": "customer", "username": pd["username"], "display_name": pd["display"],
                                    "bio": pd["bio"], "city": pd["city"], "state": pd["state"],
                                    "avatar_url": pd["avatar"], "interests": pd["cat"],
-                                   "lat": pd["lat"], "lng": pd["lng"], "is_professional": True,
+                                   "lat": pro_lat, "lng": pro_lng,
+                                   "location": to_geojson_point(pro_lat, pro_lng),
+                                   "location_preference": "manual",
+                                   "is_professional": True,
                                    "professional_id": pid, "disabled": False, "created_at": iso(20)})
         services = [{"id": nid(), "name": n, "category_id": cat_ids[pd["cat"][0]], "description": "",
                      "price": price, "duration": dur} for (n, price, dur) in pd["services"]]
@@ -197,7 +213,11 @@ async def run():
             "bio": pd["bio"], "category_ids": [cat_ids[c] for c in pd["cat"]], "city": pd["city"],
             "state": pd["state"], "service_radius": 30, "booking_url": pd["booking"],
             "instagram": pd["ig"], "tiktok": pd["tiktok"], "website": None,
-            "avatar_url": pd["avatar"], "cover_url": pd["cover"], "lat": pd["lat"], "lng": pd["lng"],
+            "avatar_url": pd["avatar"], "cover_url": pd["cover"],
+            "lat": pro_lat, "lng": pro_lng,
+            "location": to_geojson_point(pro_lat, pro_lng),
+            "location_type": "business",
+            "location_privacy": "exact",
             "services": services, "verification_status": pd["verified"], "created_at": iso(20)})
         pro_ids.append(pid)
         pro_user_ids.append(uid)

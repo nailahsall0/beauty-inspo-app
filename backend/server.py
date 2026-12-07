@@ -210,6 +210,7 @@ def public_user(u: dict) -> dict:
     return {"id": u["id"], "username": u.get("username"), "display_name": u.get("display_name"),
             "avatar_url": u.get("avatar_url"), "bio": u.get("bio"), "city": u.get("city"),
             "state": u.get("state"), "lat": u.get("lat"), "lng": u.get("lng"),
+            "location_preference": u.get("location_preference"),
             "role": u.get("role"), "is_professional": u.get("is_professional", False),
             "interests": u.get("interests", []), "profile_public": u.get("profile_public", False)}
 
@@ -223,6 +224,23 @@ def haversine(lat1, lon1, lat2, lon2):
     dl = math.radians(lon2 - lon1)
     a = math.sin(dphi / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
     return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+
+def to_geojson_point(lat: Optional[float], lng: Optional[float]) -> Optional[dict]:
+    """Convert lat/lng to GeoJSON Point format for MongoDB 2dsphere index."""
+    if lat is None or lng is None:
+        return None
+    return {"type": "Point", "coordinates": [lng, lat]}  # GeoJSON is [lng, lat]
+
+
+def from_geojson_point(location: Optional[dict]) -> tuple:
+    """Extract lat/lng from GeoJSON Point. Returns (lat, lng) or (None, None)."""
+    if not location or location.get("type") != "Point":
+        return None, None
+    coords = location.get("coordinates", [])
+    if len(coords) < 2:
+        return None, None
+    return coords[1], coords[0]  # GeoJSON is [lng, lat], return as (lat, lng)
 
 
 from difflib import SequenceMatcher
@@ -506,6 +524,7 @@ class ProfileUpdate(BaseModel):
     profile_public: Optional[bool] = None
     lat: Optional[float] = None
     lng: Optional[float] = None
+    location_preference: Optional[str] = None  # gps | manual
 
 
 class MediaItem(BaseModel):
@@ -566,6 +585,8 @@ class ProOnboardIn(BaseModel):
     cover_url: Optional[str] = None
     lat: Optional[float] = None
     lng: Optional[float] = None
+    location_type: Optional[str] = "business"  # business | home_based | mobile
+    location_privacy: Optional[str] = "exact"  # exact | approximate | city_only
     services: List[ServiceItem] = []
 
 
@@ -583,6 +604,10 @@ class ProUpdateIn(BaseModel):
     website: Optional[str] = None
     avatar_url: Optional[str] = None
     cover_url: Optional[str] = None
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    location_type: Optional[str] = None  # business | home_based | mobile
+    location_privacy: Optional[str] = None  # exact | approximate | city_only
     services: Optional[List[ServiceItem]] = None
 
 
@@ -653,6 +678,11 @@ async def update_me(body: ProfileUpdate, user: dict = Depends(get_current_user))
         existing = await db.users.find_one({"username": updates["username"]})
         if existing and existing["id"] != user["id"]:
             raise HTTPException(409, "Username already taken")
+    # Update GeoJSON location if lat/lng changed
+    if "lat" in updates or "lng" in updates:
+        new_lat = updates.get("lat", user.get("lat"))
+        new_lng = updates.get("lng", user.get("lng"))
+        updates["location"] = to_geojson_point(new_lat, new_lng)
     if updates:
         await db.users.update_one({"id": user["id"]}, {"$set": updates})
         # Sync display_name to professional profile's business_name if user is a pro
@@ -1286,13 +1316,18 @@ async def pro_onboard(body: ProOnboardIn, user: dict = Depends(get_current_user)
         sd = s.dict()
         sd["id"] = sd.get("id") or new_id()
         services.append(sd)
+    # Get coordinates from body or fall back to user's saved coordinates
+    pro_lat = body.lat if body.lat is not None else user.get("lat")
+    pro_lng = body.lng if body.lng is not None else user.get("lng")
     pro = {"id": new_id(), "user_id": user["id"], "business_name": body.business_name, "username": uname,
            "bio": body.bio or "", "category_ids": body.category_ids, "city": body.city, "state": body.state,
            "service_radius": body.service_radius or 25, "booking_url": body.booking_url,
            "instagram": body.instagram, "tiktok": body.tiktok, "website": body.website,
            "avatar_url": body.avatar_url or user.get("avatar_url"), "cover_url": body.cover_url,
-           "lat": body.lat if body.lat is not None else user.get("lat"),
-           "lng": body.lng if body.lng is not None else user.get("lng"),
+           "lat": pro_lat, "lng": pro_lng,
+           "location": to_geojson_point(pro_lat, pro_lng),  # GeoJSON for 2dsphere index
+           "location_type": body.location_type or "business",
+           "location_privacy": body.location_privacy or "exact",
            "services": services, "verification_status": "NOT_VERIFIED", "created_at": now_iso()}
     await db.professional_profiles.insert_one(pro)
     await db.users.update_one({"id": user["id"]}, {"$set": {"is_professional": True, "professional_id": pro["id"], "profile_public": True}})
@@ -1341,6 +1376,13 @@ async def pro_update(body: ProUpdateIn, user: dict = Depends(get_current_user)):
             s["id"] = s.get("id") or new_id()
             svcs.append(s)
         updates["services"] = svcs
+    # Update GeoJSON location if lat/lng changed
+    if "lat" in updates or "lng" in updates:
+        # Get current profile to merge with new values
+        current = await db.professional_profiles.find_one({"id": user["professional_id"]}, {"_id": 0})
+        new_lat = updates.get("lat", current.get("lat"))
+        new_lng = updates.get("lng", current.get("lng"))
+        updates["location"] = to_geojson_point(new_lat, new_lng)
     await db.professional_profiles.update_one({"id": user["professional_id"]}, {"$set": updates})
     # Sync business_name to user's display_name so it shows consistently on posts
     if "business_name" in updates and updates["business_name"]:
@@ -1592,6 +1634,179 @@ async def _rank_professionals(category_id, service_name, style_name, plat, plng,
 
     results.sort(key=lambda r: r["score"], reverse=True)
     return results[:20]
+
+
+# ------------------------- Nearby Professionals -------------------------
+@api.get("/professionals/nearby")
+async def nearby_professionals(
+    lat: Optional[float] = None,
+    lng: Optional[float] = None,
+    radius: int = Query(default=25, ge=1, le=100),  # miles
+    category_id: Optional[str] = None,
+    cursor: Optional[str] = None,
+    limit: int = Query(default=20, ge=1, le=50),
+    viewer: Optional[dict] = Depends(get_optional_user)
+):
+    """
+    Find nearby professionals using MongoDB $geoNear aggregation.
+    Returns professionals sorted by distance with proper pagination.
+    """
+    import base64
+    import json
+
+    # Determine reference point: provided coords > viewer's saved location
+    base_lat = lat if lat is not None else (viewer.get("lat") if viewer else None)
+    base_lng = lng if lng is not None else (viewer.get("lng") if viewer else None)
+    location_source = "device" if lat is not None else ("profile" if viewer and viewer.get("lat") else None)
+
+    if base_lat is None or base_lng is None:
+        # No location available - return empty with helpful info
+        return {
+            "professionals": [],
+            "next_cursor": None,
+            "has_more": False,
+            "search_location": None,
+            "error": "location_required"
+        }
+
+    # Build base query for $geoNear
+    base_query: Dict[str, Any] = {"location": {"$exists": True, "$ne": None}}
+    if category_id:
+        base_query["category_ids"] = category_id
+
+    # Decode cursor for pagination (contains last distance and id)
+    cursor_data = None
+    if cursor:
+        try:
+            cursor_data = json.loads(base64.b64decode(cursor).decode("utf-8"))
+        except Exception:
+            pass
+
+    # Convert radius from miles to meters for MongoDB
+    radius_meters = radius * 1609.34
+
+    # Build $geoNear aggregation pipeline
+    pipeline: List[Dict[str, Any]] = [
+        {
+            "$geoNear": {
+                "near": {"type": "Point", "coordinates": [base_lng, base_lat]},
+                "distanceField": "distance_meters",
+                "maxDistance": radius_meters,
+                "spherical": True,
+                "query": base_query
+            }
+        },
+        # Add distance in miles
+        {
+            "$addFields": {
+                "distance_mi": {"$round": [{"$divide": ["$distance_meters", 1609.34]}, 1]}
+            }
+        },
+        # Sort by distance then ID for stable pagination
+        {"$sort": {"distance_mi": 1, "_id": 1}}
+    ]
+
+    # Apply cursor-based pagination
+    if cursor_data:
+        # Skip results we've already seen (distance <= cursor distance, or same distance but earlier ID)
+        pipeline.append({
+            "$match": {
+                "$or": [
+                    {"distance_mi": {"$gt": cursor_data.get("d", 0)}},
+                    {
+                        "distance_mi": cursor_data.get("d", 0),
+                        "_id": {"$gt": cursor_data.get("id")}
+                    }
+                ]
+            }
+        })
+
+    # Limit to one more than requested to check if there are more results
+    pipeline.append({"$limit": limit + 1})
+
+    # Project out internal fields
+    pipeline.append({
+        "$project": {
+            "_id": 1,
+            "id": 1,
+            "business_name": 1,
+            "username": 1,
+            "avatar_url": 1,
+            "city": 1,
+            "state": 1,
+            "distance_mi": 1,
+            "verification_status": 1,
+            "category_ids": 1,
+            "services": 1,
+            "location_type": 1,
+            "location_privacy": 1,
+            "bio": 1
+        }
+    })
+
+    pros = await db.professional_profiles.aggregate(pipeline).to_list(limit + 1)
+
+    # Check if there are more results
+    has_more = len(pros) > limit
+    if has_more:
+        pros = pros[:limit]
+
+    # Build response with privacy filtering
+    results = []
+    last_pro = None
+    for p in pros:
+        last_pro = p
+        privacy = p.get("location_privacy", "exact")
+
+        # Calculate display distance based on privacy setting
+        dist = p.get("distance_mi")
+        if privacy == "approximate":
+            # Round to nearest 5 miles, show "< 5" for very close
+            if dist is not None:
+                if dist < 5:
+                    dist = "< 5"
+                else:
+                    dist = round(dist / 5) * 5
+        elif privacy == "city_only":
+            dist = None  # Don't show distance
+
+        # Get services preview (first 3 service names)
+        services = p.get("services", [])
+        services_preview = [s.get("name") for s in services[:3] if s.get("name")]
+        starting_price = min([s["price"] for s in services if s.get("price")], default=None)
+
+        results.append({
+            "id": p["id"],
+            "business_name": p.get("business_name"),
+            "username": p.get("username"),
+            "avatar_url": p.get("avatar_url"),
+            "city": p.get("city"),
+            "state": p.get("state"),
+            "distance_mi": dist,
+            "verification_status": p.get("verification_status"),
+            "category_ids": p.get("category_ids", []),
+            "services_preview": services_preview,
+            "starting_price": starting_price,
+            "location_type": p.get("location_type"),
+            "bio": p.get("bio")
+        })
+
+    # Build next cursor
+    next_cursor = None
+    if has_more and last_pro:
+        cursor_obj = {"d": last_pro.get("distance_mi", 0), "id": str(last_pro.get("_id"))}
+        next_cursor = base64.b64encode(json.dumps(cursor_obj).encode("utf-8")).decode("utf-8")
+
+    return {
+        "professionals": results,
+        "next_cursor": next_cursor,
+        "has_more": has_more,
+        "search_location": {
+            "lat": base_lat,
+            "lng": base_lng,
+            "source": location_source
+        }
+    }
 
 
 @api.get("/professionals/search")
@@ -2509,6 +2724,11 @@ async def startup():
     # Indexes for personalized feed preference aggregation
     await db.saves.create_index("user_id")
     await db.likes.create_index("user_id")
+    # 2dsphere indexes for geospatial queries (nearby professionals)
+    await db.professional_profiles.create_index([("location", "2dsphere")], sparse=True)
+    await db.users.create_index([("location", "2dsphere")], sparse=True)
+    # Compound index for category + location queries
+    await db.professional_profiles.create_index([("category_ids", 1), ("location", "2dsphere")], sparse=True)
     try:
         await run_in_threadpool(init_storage)
         logger.info("storage initialized")

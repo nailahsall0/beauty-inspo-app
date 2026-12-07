@@ -10,6 +10,9 @@ export type User = {
   bio?: string;
   city?: string | null;
   state?: string | null;
+  lat?: number | null;
+  lng?: number | null;
+  location_preference?: string | null;
   role: string;
   is_professional: boolean;
   professional_id?: string | null;
