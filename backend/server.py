@@ -295,8 +295,14 @@ async def enrich_post(post: dict, viewer: Optional[dict]) -> dict:
     if post.get("tagged_professional_id"):
         pro = await db.professional_profiles.find_one({"id": post["tagged_professional_id"]}, {"_id": 0})
         if pro:
+            # Fall back to user's avatar if pro avatar is not set
+            avatar = pro.get("avatar_url")
+            if not avatar and pro.get("user_id"):
+                pro_user = await db.users.find_one({"id": pro["user_id"]}, {"avatar_url": 1})
+                if pro_user:
+                    avatar = pro_user.get("avatar_url")
             post["tagged_professional"] = {"id": pro["id"], "username": pro["username"],
-                                           "business_name": pro["business_name"], "avatar_url": pro.get("avatar_url"),
+                                           "business_name": pro["business_name"], "avatar_url": avatar,
                                            "verification_status": pro.get("verification_status")}
     post["liked"] = False
     post["saved"] = False
@@ -314,8 +320,14 @@ async def enrich_posts(posts: list, viewer: Optional[dict]) -> list:
     pro_ids = list({p["tagged_professional_id"] for p in posts if p.get("tagged_professional_id")})
     authors = {u["id"]: u for u in await db.users.find({"id": {"$in": author_ids}}, {"_id": 0}).to_list(len(author_ids))}
     pros = {}
+    pro_user_avatars = {}
     if pro_ids:
         pros = {pr["id"]: pr for pr in await db.professional_profiles.find({"id": {"$in": pro_ids}}, {"_id": 0}).to_list(len(pro_ids))}
+        # Fetch user avatars for professionals without avatar_url
+        pro_user_ids = [pr["user_id"] for pr in pros.values() if not pr.get("avatar_url") and pr.get("user_id")]
+        if pro_user_ids:
+            pro_users = await db.users.find({"id": {"$in": pro_user_ids}}, {"id": 1, "avatar_url": 1}).to_list(len(pro_user_ids))
+            pro_user_avatars = {u["id"]: u.get("avatar_url") for u in pro_users}
     liked_ids: set = set()
     saved_ids: set = set()
     if viewer:
@@ -329,8 +341,9 @@ async def enrich_posts(posts: list, viewer: Optional[dict]) -> list:
         pid = p.get("tagged_professional_id")
         if pid and pid in pros:
             pr = pros[pid]
+            avatar = pr.get("avatar_url") or pro_user_avatars.get(pr.get("user_id"))
             p["tagged_professional"] = {"id": pr["id"], "username": pr["username"], "business_name": pr["business_name"],
-                                        "avatar_url": pr.get("avatar_url"), "verification_status": pr.get("verification_status")}
+                                        "avatar_url": avatar, "verification_status": pr.get("verification_status")}
         p["liked"] = p["id"] in liked_ids
         p["saved"] = p["id"] in saved_ids
     return posts
@@ -1551,14 +1564,22 @@ async def _rank_professionals(category_id, service_name, style_name, plat, plng,
             ],
             "as": "post_stats"
         }},
+        # Lookup user to get avatar_url if not set on professional profile
+        {"$lookup": {
+            "from": "users",
+            "localField": "user_id",
+            "foreignField": "id",
+            "as": "user_data"
+        }},
         {"$addFields": {
             "post_count": {"$ifNull": [{"$arrayElemAt": ["$post_stats.post_count", 0]}, 0]},
             "total_engagement": {"$add": [
                 {"$ifNull": [{"$arrayElemAt": ["$post_stats.total_likes", 0]}, 0]},
                 {"$ifNull": [{"$arrayElemAt": ["$post_stats.total_saves", 0]}, 0]}
-            ]}
+            ]},
+            "avatar_url": {"$ifNull": ["$avatar_url", {"$arrayElemAt": ["$user_data.avatar_url", 0]}]}
         }},
-        {"$project": {"post_stats": 0, "_id": 0}},
+        {"$project": {"post_stats": 0, "user_data": 0, "_id": 0}},
         {"$limit": 500}  # Reasonable limit to prevent memory issues
     ]
 
@@ -1724,14 +1745,34 @@ async def nearby_professionals(
     # Limit to one more than requested to check if there are more results
     pipeline.append({"$limit": limit + 1})
 
-    # Project out internal fields
+    # Lookup user to get avatar_url if not set on professional profile
+    pipeline.append({
+        "$lookup": {
+            "from": "users",
+            "localField": "user_id",
+            "foreignField": "id",
+            "as": "user_data"
+        }
+    })
+
+    # Unwind user data (will be single element array)
+    pipeline.append({
+        "$unwind": {
+            "path": "$user_data",
+            "preserveNullAndEmptyArrays": True
+        }
+    })
+
+    # Project out internal fields, using user's avatar if pro's is not set
     pipeline.append({
         "$project": {
             "_id": 1,
             "id": 1,
             "business_name": 1,
             "username": 1,
-            "avatar_url": 1,
+            "avatar_url": {
+                "$ifNull": ["$avatar_url", "$user_data.avatar_url"]
+            },
             "city": 1,
             "state": 1,
             "distance_mi": 1,
@@ -1830,6 +1871,14 @@ async def search_professionals(q: Optional[str] = None, category_id: Optional[st
         pros = [p for p in pros if ql in (p.get("business_name") or "").lower() or ql in (p.get("username") or "").lower()
                 or ql in (p.get("bio") or "").lower()
                 or any(ql in (s.get("name") or "").lower() for s in p.get("services", []))]
+
+    # Fetch user avatar_urls for professionals without one
+    user_ids_needing_avatar = [p["user_id"] for p in pros if not p.get("avatar_url") and p.get("user_id")]
+    user_avatars = {}
+    if user_ids_needing_avatar:
+        users = await db.users.find({"id": {"$in": user_ids_needing_avatar}}, {"id": 1, "avatar_url": 1}).to_list(500)
+        user_avatars = {u["id"]: u.get("avatar_url") for u in users}
+
     vlat = viewer.get("lat") if viewer else None
     vlng = viewer.get("lng") if viewer else None
     out = []
@@ -1837,8 +1886,9 @@ async def search_professionals(q: Optional[str] = None, category_id: Optional[st
         dist = haversine(vlat, vlng, p.get("lat"), p.get("lng"))
         if max_distance and dist is not None and dist > max_distance:
             continue
+        avatar = p.get("avatar_url") or user_avatars.get(p.get("user_id"))
         out.append({"id": p["id"], "username": p["username"], "business_name": p["business_name"],
-                    "avatar_url": p.get("avatar_url"), "cover_url": p.get("cover_url"), "bio": p.get("bio"),
+                    "avatar_url": avatar, "cover_url": p.get("cover_url"), "bio": p.get("bio"),
                     "city": p.get("city"), "state": p.get("state"), "verification_status": p.get("verification_status"),
                     "starting_price": min([s["price"] for s in p.get("services", []) if s.get("price")], default=None),
                     "distance": round(dist, 1) if dist is not None else None})

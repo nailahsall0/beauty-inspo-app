@@ -19,6 +19,9 @@
     },
     "preview": {
       "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_BACKEND_URL": "https://beauty-inspo-app-production.up.railway.app"
+      },
       "ios": {
         "simulator": false
       }
