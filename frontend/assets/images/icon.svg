@@ -1,0 +1,25 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <!-- Espresso dark background -->
+  <rect width="1024" height="1024" rx="224" fill="#2C2421"/>
+
+  <!-- Figure-8 watermark at 15% opacity - positioned upper-center -->
+  <g opacity="0.15">
+    <circle cx="512" cy="320" r="120" fill="none" stroke="#793F4D" stroke-width="32"/>
+    <circle cx="512" cy="520" r="150" fill="none" stroke="#793F4D" stroke-width="32"/>
+  </g>
+
+  <!-- brook.ie wordmark - bold italic cream text -->
+  <text
+    x="512"
+    y="580"
+    font-family="Georgia, 'Times New Roman', serif"
+    font-size="148"
+    font-weight="700"
+    font-style="italic"
+    fill="#F8F7F4"
+    text-anchor="middle"
+    letter-spacing="-4">brook.ie</text>
+
+  <!-- Rose dot accent after the "e" -->
+  <circle cx="720" cy="620" r="18" fill="#793F4D"/>
+</svg>
