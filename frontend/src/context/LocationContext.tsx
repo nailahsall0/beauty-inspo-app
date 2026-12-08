@@ -15,6 +15,7 @@ export type Coords = {
 };
 
 export type LocationContextValue = {
+  // Effective location (search override or saved)
   coords: Coords | null;
   source: LocationSource;
   city: string | null;
@@ -23,11 +24,23 @@ export type LocationContextValue = {
   permissionStatus: Location.PermissionStatus | null;
   error: string | null;
 
-  // Methods
-  useCurrentLocation: () => Promise<boolean>;
-  setManualLocation: (city: string, state: string, lat: number, lng: number) => Promise<void>;
+  // Whether currently using a temporary search location
+  isSearchOverride: boolean;
+
+  // Saved profile location (not affected by search)
+  savedCoords: Coords | null;
+  savedCity: string | null;
+  savedState: string | null;
+
+  // Methods for saving to profile
+  useCurrentLocation: (saveToProfile?: boolean) => Promise<boolean>;
+  setManualLocation: (city: string, state: string, lat: number, lng: number, saveToProfile?: boolean) => Promise<void>;
   refreshGPS: () => Promise<void>;
   clearLocation: () => Promise<void>;
+
+  // Methods for temporary search (doesn't save to profile)
+  setSearchLocation: (city: string, state: string, lat: number, lng: number) => void;
+  clearSearchLocation: () => void;
 };
 
 const LocationContext = createContext<LocationContextValue | null>(null);
@@ -41,14 +54,28 @@ type SavedPreference = {
 
 export function LocationProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
-  const [coords, setCoords] = useState<Coords | null>(null);
-  const [source, setSource] = useState<LocationSource>(null);
-  const [city, setCity] = useState<string | null>(null);
-  const [state, setState] = useState<string | null>(null);
+  // Saved profile location
+  const [savedCoords, setSavedCoords] = useState<Coords | null>(null);
+  const [savedSource, setSavedSource] = useState<LocationSource>(null);
+  const [savedCity, setSavedCity] = useState<string | null>(null);
+  const [savedState, setSavedState] = useState<string | null>(null);
+
+  // Temporary search override (not saved to profile)
+  const [searchCoords, setSearchCoords] = useState<Coords | null>(null);
+  const [searchCity, setSearchCity] = useState<string | null>(null);
+  const [searchState, setSearchState] = useState<string | null>(null);
+
   const [loading, setLoading] = useState(true);
   const [permissionStatus, setPermissionStatus] = useState<Location.PermissionStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const appStateRef = useRef<AppStateStatus>(AppState.currentState);
+
+  // Effective location: search override takes precedence over saved
+  const isSearchOverride = searchCoords !== null;
+  const coords = searchCoords || savedCoords;
+  const city = searchCity || savedCity;
+  const state = searchState || savedState;
+  const source = isSearchOverride ? "manual" : savedSource;
 
   // Load saved preference on mount
   useEffect(() => {
@@ -56,10 +83,10 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
       try {
         const saved = await storage.getItem<SavedPreference>(LOCATION_STORAGE_KEY);
         if (saved) {
-          setSource(saved.source);
-          setCoords(saved.coords);
-          setCity(saved.city);
-          setState(saved.state);
+          setSavedSource(saved.source);
+          setSavedCoords(saved.coords);
+          setSavedCity(saved.city);
+          setSavedState(saved.state);
 
           // If GPS source, refresh coords but don't block
           if (saved.source === "gps") {
@@ -67,15 +94,15 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
             setPermissionStatus(perm.status);
             if (perm.granted) {
               // Refresh in background
-              fetchCurrentPosition().catch(() => {});
+              fetchCurrentPosition(false).catch(() => {});
             }
           }
         } else if (user?.city) {
           // Fall back to user profile city
-          setCity(user.city);
-          setState(user.state || null);
+          setSavedCity(user.city);
+          setSavedState(user.state || null);
           if (user.lat && user.lng) {
-            setCoords({ lat: user.lat, lng: user.lng });
+            setSavedCoords({ lat: user.lat, lng: user.lng });
           }
         }
       } catch {
@@ -86,29 +113,30 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
     })();
   }, [user]);
 
-  // Refresh GPS on app focus (only if source is GPS)
+  // Refresh GPS on app focus (only if saved source is GPS and no search override)
   useEffect(() => {
     const handleAppStateChange = (nextState: AppStateStatus) => {
       if (
         appStateRef.current.match(/inactive|background/) &&
         nextState === "active" &&
-        source === "gps"
+        savedSource === "gps" &&
+        !isSearchOverride
       ) {
         // App came to foreground with GPS source - refresh position
-        fetchCurrentPosition().catch(() => {});
+        fetchCurrentPosition(false).catch(() => {});
       }
       appStateRef.current = nextState;
     };
 
     const subscription = AppState.addEventListener("change", handleAppStateChange);
     return () => subscription.remove();
-  }, [source]);
+  }, [savedSource, isSearchOverride]);
 
-  // Save preference whenever it changes
-  const savePreference = useCallback(async (pref: SavedPreference) => {
+  // Save preference to local storage and optionally to backend
+  const savePreference = useCallback(async (pref: SavedPreference, syncToBackend: boolean = true) => {
     await storage.setItem(LOCATION_STORAGE_KEY, pref);
-    // Also update backend if user is logged in
-    if (pref.coords) {
+    // Also update backend if requested and user is logged in
+    if (syncToBackend && pref.coords) {
       try {
         await apiFetch("/users/me", {
           method: "PUT",
@@ -126,14 +154,14 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const fetchCurrentPosition = useCallback(async (): Promise<Coords | null> => {
+  const fetchCurrentPosition = useCallback(async (updateSaved: boolean = true): Promise<{ coords: Coords; city: string | null; state: string | null } | null> => {
     try {
       const pos = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.Balanced,
       });
       const newCoords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-      setCoords(newCoords);
-      setError(null);
+      let newCity: string | null = null;
+      let newState: string | null = null;
 
       // Reverse geocode to get city/state
       try {
@@ -142,23 +170,28 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
           longitude: newCoords.lng,
         });
         if (place) {
-          const newCity = place.city || place.subregion || null;
-          const newState = place.region || null;
-          setCity(newCity);
-          setState(newState);
-          return newCoords;
+          newCity = place.city || place.subregion || null;
+          newState = place.region || null;
         }
       } catch {
         // Reverse geocode failed - keep coords without city
       }
-      return newCoords;
+
+      if (updateSaved) {
+        setSavedCoords(newCoords);
+        setSavedCity(newCity);
+        setSavedState(newState);
+      }
+      setError(null);
+
+      return { coords: newCoords, city: newCity, state: newState };
     } catch (e: any) {
       setError("Unable to get current location");
       return null;
     }
   }, []);
 
-  const useCurrentLocation = useCallback(async (): Promise<boolean> => {
+  const useCurrentLocation = useCallback(async (saveToProfile: boolean = false): Promise<boolean> => {
     setLoading(true);
     setError(null);
 
@@ -176,21 +209,26 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
 
-      // Get position
-      const newCoords = await fetchCurrentPosition();
-      if (!newCoords) {
+      // Get position (always update saved state so we have fresh GPS coords)
+      const result = await fetchCurrentPosition(true);
+      if (!result) {
         setLoading(false);
         return false;
       }
 
-      // Save preference
-      setSource("gps");
+      // Clear any search override since we're using current location
+      setSearchCoords(null);
+      setSearchCity(null);
+      setSearchState(null);
+
+      // Save preference (and optionally sync to backend)
+      setSavedSource("gps");
       await savePreference({
         source: "gps",
-        coords: newCoords,
-        city,
-        state,
-      });
+        coords: result.coords,
+        city: result.city,
+        state: result.state,
+      }, saveToProfile);
 
       setLoading(false);
       return true;
@@ -199,26 +237,32 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
       setLoading(false);
       return false;
     }
-  }, [fetchCurrentPosition, savePreference, city, state]);
+  }, [fetchCurrentPosition, savePreference]);
 
   const setManualLocation = useCallback(
-    async (newCity: string, newState: string, lat: number, lng: number) => {
+    async (newCity: string, newState: string, lat: number, lng: number, saveToProfile: boolean = false) => {
       setLoading(true);
       setError(null);
 
       try {
         const newCoords = { lat, lng };
-        setCoords(newCoords);
-        setCity(newCity);
-        setState(newState);
-        setSource("manual");
+
+        // Clear search override and set as saved location
+        setSearchCoords(null);
+        setSearchCity(null);
+        setSearchState(null);
+
+        setSavedCoords(newCoords);
+        setSavedCity(newCity);
+        setSavedState(newState);
+        setSavedSource("manual");
 
         await savePreference({
           source: "manual",
           coords: newCoords,
           city: newCity,
           state: newState,
-        });
+        }, saveToProfile);
       } catch (e: any) {
         setError(e.message || "Failed to set location");
       } finally {
@@ -228,30 +272,48 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
     [savePreference]
   );
 
+  // Set temporary search location (doesn't save to profile)
+  const setSearchLocation = useCallback((newCity: string, newState: string, lat: number, lng: number) => {
+    setSearchCoords({ lat, lng });
+    setSearchCity(newCity);
+    setSearchState(newState);
+  }, []);
+
+  // Clear search override and use saved location
+  const clearSearchLocation = useCallback(() => {
+    setSearchCoords(null);
+    setSearchCity(null);
+    setSearchState(null);
+  }, []);
+
   const refreshGPS = useCallback(async () => {
-    if (source !== "gps") return;
+    if (savedSource !== "gps") return;
 
     const perm = await Location.getForegroundPermissionsAsync();
     if (!perm.granted) return;
 
     setLoading(true);
-    const newCoords = await fetchCurrentPosition();
-    if (newCoords) {
+    const result = await fetchCurrentPosition(true);
+    if (result) {
+      // Don't sync to backend on refresh - just update local state
       await savePreference({
         source: "gps",
-        coords: newCoords,
-        city,
-        state,
-      });
+        coords: result.coords,
+        city: result.city,
+        state: result.state,
+      }, false);
     }
     setLoading(false);
-  }, [source, fetchCurrentPosition, savePreference, city, state]);
+  }, [savedSource, fetchCurrentPosition, savePreference]);
 
   const clearLocation = useCallback(async () => {
-    setCoords(null);
-    setCity(null);
-    setState(null);
-    setSource(null);
+    setSavedCoords(null);
+    setSavedCity(null);
+    setSavedState(null);
+    setSavedSource(null);
+    setSearchCoords(null);
+    setSearchCity(null);
+    setSearchState(null);
     setError(null);
     await storage.removeItem(LOCATION_STORAGE_KEY);
   }, []);
@@ -266,10 +328,16 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
         loading,
         permissionStatus,
         error,
+        isSearchOverride,
+        savedCoords,
+        savedCity,
+        savedState,
         useCurrentLocation,
         setManualLocation,
         refreshGPS,
         clearLocation,
+        setSearchLocation,
+        clearSearchLocation,
       }}
     >
       {children}

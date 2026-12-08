@@ -30,7 +30,7 @@ export default function Home() {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const { colors } = useTheme();
-  const { coords, source, city, state, loading: locationLoading, permissionStatus, useCurrentLocation } = useLocation();
+  const { coords, source, city, state, loading: locationLoading, permissionStatus, useCurrentLocation, isSearchOverride, clearSearchLocation, savedCity, savedState } = useLocation();
   const locationPickerRef = useRef<LocationPickerRef>(null);
 
   const [cats, setCats] = useState<Cat[]>([]);
@@ -219,9 +219,12 @@ export default function Home() {
               locationDisplay={locationDisplay}
               permissionBlocked={permissionBlocked}
               radiusMi={radiusMi}
+              isSearchOverride={isSearchOverride}
+              savedLocationDisplay={savedCity ? `${savedCity}${savedState ? `, ${savedState}` : ""}` : null}
               onSetRadius={setRadiusMi}
               onRequestLocation={handleLocationRequest}
               onChangeLocation={openLocationPicker}
+              onClearSearch={clearSearchLocation}
               onOpenSettings={() => Linking.openSettings()}
               colors={colors}
             />
@@ -320,9 +323,12 @@ function NearbyControls({
   locationDisplay,
   permissionBlocked,
   radiusMi,
+  isSearchOverride,
+  savedLocationDisplay,
   onSetRadius,
   onRequestLocation,
   onChangeLocation,
+  onClearSearch,
   onOpenSettings,
   colors,
 }: {
@@ -331,9 +337,12 @@ function NearbyControls({
   locationDisplay: string | null;
   permissionBlocked: boolean;
   radiusMi: number;
+  isSearchOverride: boolean;
+  savedLocationDisplay: string | null;
   onSetRadius: (n: number) => void;
   onRequestLocation: () => void;
   onChangeLocation: () => void;
+  onClearSearch: () => void;
   onOpenSettings: () => void;
   colors: any;
 }) {
@@ -341,10 +350,23 @@ function NearbyControls({
 
   return (
     <View style={styles.nearbyWrap}>
+      {/* Search override banner */}
+      {isSearchOverride && savedLocationDisplay && (
+        <View style={[styles.searchBanner, { backgroundColor: colors.brandMuted }]}>
+          <MaterialCommunityIcons name="magnify" size={14} color={colors.brandDeep} />
+          <Text style={[styles.searchBannerText, { color: colors.brandDeep }]}>
+            Searching in a different area
+          </Text>
+          <Pressable onPress={onClearSearch} hitSlop={8}>
+            <Text style={[styles.clearBtn, { color: colors.brandDeep }]}>Back to {savedLocationDisplay}</Text>
+          </Pressable>
+        </View>
+      )}
+
       {/* Location status row */}
       <Pressable style={styles.locStatusRow} onPress={onChangeLocation}>
         <MaterialCommunityIcons
-          name={source === "gps" ? "crosshairs-gps" : "map-marker"}
+          name={isSearchOverride ? "magnify" : source === "gps" ? "crosshairs-gps" : "map-marker"}
           size={15}
           color={colors.brandDeep}
         />
@@ -411,6 +433,17 @@ const styles = StyleSheet.create({
 
   // Nearby controls
   nearbyWrap: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.sm, gap: spacing.sm },
+  searchBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+    borderRadius: rad.md,
+    marginBottom: spacing.xs,
+  },
+  searchBannerText: { fontFamily: font.medium, fontSize: 12, flex: 1 },
+  clearBtn: { fontFamily: font.semibold, fontSize: 12, textDecorationLine: "underline" },
   locStatusRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   locStatusText: { fontFamily: font.medium, fontSize: 13, flex: 1 },
   changeBtn: { fontFamily: font.semibold, fontSize: 13 },

@@ -22,10 +22,19 @@ type GeocodeResult = {
   display: string;
 };
 
-export const LocationPicker = forwardRef<LocationPickerRef, {}>(function LocationPicker(_, ref) {
+type LocationPickerProps = {
+  // If true, selecting a location will save it to the user's profile
+  // If false (default), it only sets a temporary search location
+  saveToProfile?: boolean;
+};
+
+export const LocationPicker = forwardRef<LocationPickerRef, LocationPickerProps>(function LocationPicker(
+  { saveToProfile = false },
+  ref
+) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const { useCurrentLocation, setManualLocation, coords, source, city, state } = useLocation();
+  const { useCurrentLocation, setManualLocation, setSearchLocation, coords, source, city, state, isSearchOverride } = useLocation();
 
   const sheetRef = useRef<BottomSheet>(null);
   const [query, setQuery] = useState("");
@@ -94,18 +103,24 @@ export const LocationPicker = forwardRef<LocationPickerRef, {}>(function Locatio
 
   const handleSelectResult = useCallback(
     async (result: GeocodeResult) => {
-      await setManualLocation(result.city, result.state, result.lat, result.lng);
+      if (saveToProfile) {
+        // Save to profile
+        await setManualLocation(result.city, result.state, result.lat, result.lng, true);
+      } else {
+        // Just set temporary search location
+        setSearchLocation(result.city, result.state, result.lat, result.lng);
+      }
       sheetRef.current?.close();
       setQuery("");
       setResults([]);
     },
-    [setManualLocation]
+    [saveToProfile, setManualLocation, setSearchLocation]
   );
 
   const handleUseCurrentLocation = useCallback(async () => {
     setGpsLoading(true);
     setError(null);
-    const success = await useCurrentLocation();
+    const success = await useCurrentLocation(saveToProfile);
     setGpsLoading(false);
     if (success) {
       sheetRef.current?.close();
@@ -114,7 +129,7 @@ export const LocationPicker = forwardRef<LocationPickerRef, {}>(function Locatio
     } else {
       setError("Could not get your location. Please check your settings.");
     }
-  }, [useCurrentLocation]);
+  }, [useCurrentLocation, saveToProfile]);
 
   const renderBackdrop = useCallback(
     (props: any) => <BottomSheetBackdrop {...props} disappearsOnIndex={-1} appearsOnIndex={0} />,
@@ -122,6 +137,7 @@ export const LocationPicker = forwardRef<LocationPickerRef, {}>(function Locatio
   );
 
   const currentLocationDisplay = city ? `${city}${state ? `, ${state}` : ""}` : null;
+  const sourceLabel = isSearchOverride ? "Search" : source === "gps" ? "GPS" : "Manual";
 
   return (
     <BottomSheet
@@ -134,7 +150,14 @@ export const LocationPicker = forwardRef<LocationPickerRef, {}>(function Locatio
       handleIndicatorStyle={{ backgroundColor: colors.faint }}
     >
       <BottomSheetView style={[styles.container, { paddingBottom: insets.bottom + spacing.lg }]}>
-        <Text style={[styles.title, { color: colors.onSurface }]}>Set Your Location</Text>
+        <Text style={[styles.title, { color: colors.onSurface }]}>
+          {saveToProfile ? "Update Profile Location" : "Search Location"}
+        </Text>
+        {!saveToProfile && (
+          <Text style={[styles.subtitle, { color: colors.faint }]}>
+            This won't change your profile location
+          </Text>
+        )}
 
         {currentLocationDisplay && (
           <View style={[styles.currentLocation, { backgroundColor: colors.surfaceSecondary }]}>
@@ -147,7 +170,7 @@ export const LocationPicker = forwardRef<LocationPickerRef, {}>(function Locatio
               {currentLocationDisplay}
             </Text>
             <Text style={[styles.currentSource, { color: colors.faint }]}>
-              {source === "gps" ? "GPS" : "Manual"}
+              {sourceLabel}
             </Text>
           </View>
         )}
@@ -232,6 +255,11 @@ const styles = StyleSheet.create({
   title: {
     fontFamily: font.displaySemi,
     fontSize: 22,
+    marginBottom: spacing.xs,
+  },
+  subtitle: {
+    fontFamily: font.regular,
+    fontSize: 13,
     marginBottom: spacing.lg,
   },
   currentLocation: {
