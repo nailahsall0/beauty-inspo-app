@@ -1404,6 +1404,43 @@ async def pro_update(body: ProUpdateIn, user: dict = Depends(get_current_user)):
     return pro
 
 
+@api.delete("/professional/me")
+async def retire_professional(user: dict = Depends(get_current_user)):
+    """
+    Retire professional profile while keeping client account.
+    Removes professional profile, services, and analytics but preserves
+    user account, posts, messages, and other client data.
+    """
+    if not user.get("professional_id"):
+        raise HTTPException(404, "No professional profile")
+
+    pro_id = user["professional_id"]
+
+    # Delete professional profile
+    await db.professional_profiles.delete_one({"id": pro_id})
+
+    # Delete services associated with this professional
+    await db.services.delete_many({"professional_id": pro_id})
+
+    # Delete analytics data
+    await db.profile_views.delete_many({"professional_id": pro_id})
+
+    # Remove professional_id from user (they become client-only)
+    await db.users.update_one(
+        {"id": user["id"]},
+        {"$set": {"professional_id": None, "is_professional": False}}
+    )
+
+    # Clear tagged_professional_id from posts where this pro was tagged
+    # This keeps the posts but removes the professional attribution
+    await db.posts.update_many(
+        {"tagged_professional_id": pro_id},
+        {"$set": {"tagged_professional_id": None, "tag_status": None}}
+    )
+
+    return {"message": "Professional profile retired successfully"}
+
+
 @api.get("/professional/{pro_id}")
 async def get_professional(pro_id: str, viewer: Optional[dict] = Depends(get_optional_user)):
     pro = await db.professional_profiles.find_one({"id": pro_id}, {"_id": 0})
