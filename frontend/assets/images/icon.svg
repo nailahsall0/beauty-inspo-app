@@ -2,24 +2,25 @@
   <!-- Espresso dark background -->
   <rect width="1024" height="1024" rx="224" fill="#2C2421"/>
 
-  <!-- Figure-8 watermark at 15% opacity - positioned upper-center -->
+  <!-- Figure-8 watermark at 15% opacity - centered -->
   <g opacity="0.15">
-    <circle cx="512" cy="320" r="120" fill="none" stroke="#793F4D" stroke-width="32"/>
-    <circle cx="512" cy="520" r="150" fill="none" stroke="#793F4D" stroke-width="32"/>
+    <circle cx="512" cy="380" r="100" fill="none" stroke="#793F4D" stroke-width="28"/>
+    <circle cx="512" cy="560" r="130" fill="none" stroke="#793F4D" stroke-width="28"/>
   </g>
 
-  <!-- brook.ie wordmark - bold italic cream text -->
+  <!-- brook.ie wordmark - centered -->
   <text
     x="512"
-    y="580"
+    y="540"
     font-family="Georgia, 'Times New Roman', serif"
-    font-size="148"
+    font-size="130"
     font-weight="700"
     font-style="italic"
     fill="#F8F7F4"
     text-anchor="middle"
-    letter-spacing="-4">brook.ie</text>
+    dominant-baseline="middle"
+    letter-spacing="-3">brook.ie</text>
 
-  <!-- Rose dot accent after the "e" -->
-  <circle cx="720" cy="620" r="18" fill="#793F4D"/>
+  <!-- Rose dot accent -->
+  <circle cx="693" cy="565" r="14" fill="#793F4D"/>
 </svg>

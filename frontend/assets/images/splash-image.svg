@@ -1,33 +1,37 @@
 <svg width="400" height="500" viewBox="0 0 400 500" xmlns="http://www.w3.org/2000/svg">
-  <!-- Figure-8 watermark at 15% opacity -->
+  <!-- Espresso dark background -->
+  <rect width="400" height="500" fill="#2C2421"/>
+
+  <!-- Figure-8 watermark at 15% opacity - centered -->
   <g opacity="0.15">
-    <circle cx="200" cy="140" r="60" fill="none" stroke="#793F4D" stroke-width="14"/>
-    <circle cx="200" cy="250" r="75" fill="none" stroke="#793F4D" stroke-width="14"/>
+    <circle cx="200" cy="180" r="50" fill="none" stroke="#793F4D" stroke-width="12"/>
+    <circle cx="200" cy="270" r="65" fill="none" stroke="#793F4D" stroke-width="12"/>
   </g>
 
-  <!-- brook.ie wordmark - bold italic espresso text -->
+  <!-- brook.ie wordmark - centered -->
   <text
     x="200"
-    y="380"
+    y="260"
     font-family="Georgia, 'Times New Roman', serif"
-    font-size="56"
+    font-size="52"
     font-weight="700"
     font-style="italic"
-    fill="#2C2421"
+    fill="#F8F7F4"
     text-anchor="middle"
-    letter-spacing="-2">brook.ie</text>
+    dominant-baseline="middle"
+    letter-spacing="-1">brook.ie</text>
 
   <!-- Rose dot accent -->
-  <circle cx="295" cy="395" r="6" fill="#793F4D"/>
+  <circle cx="272" cy="272" r="5" fill="#793F4D"/>
 
   <!-- Tagline -->
   <text
     x="200"
-    y="430"
+    y="320"
     font-family="Arial, Helvetica, sans-serif"
-    font-size="14"
+    font-size="12"
     font-weight="400"
-    letter-spacing="2.5"
+    letter-spacing="2"
     fill="#793F4D"
     text-anchor="middle">BEAUTY DISCOVERY</text>
 </svg>
